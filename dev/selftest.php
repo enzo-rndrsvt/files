@@ -13,14 +13,10 @@ check(!str_contains($out, '<') && !str_contains($out, '>'), 'js() échappe < et 
 check(!str_contains($out, "'") && !str_contains($out, '&d'), "js() échappe ' et &");
 check(json_decode($out, true)['label'] === '</script><script>alert(1)</script>', 'js() reste du JSON valide');
 
-// Uploads racine : médias uniquement, pas de SVG, extension en liste blanche
-check(media_upload_ok('jpg', 'image/jpeg'), 'jpg accepté');
-check(media_upload_ok('mp3', 'audio/mpeg'), 'mp3 accepté');
-check(!media_upload_ok('svg', 'image/svg+xml'), 'svg refusé');
-check(!media_upload_ok('php', 'image/gif'), 'php déguisé en gif refusé');
-check(!media_upload_ok('php5', 'image/gif'), 'php5 déguisé en gif refusé');
-check(!media_upload_ok('jpg', 'text/html'), 'html déguisé en jpg refusé');
-check(!media_upload_ok('', 'image/png'), 'sans extension refusé');
+// Extensions : tout est accepté, sauf ce qui pourrait s'exécuter (→ .bin)
+foreach (['a.zip' => 'zip', 'a.PDF' => 'pdf', 'a.tar.gz' => 'gz', 'a.mp4' => 'mp4', 'README' => '', 'a.php' => 'bin', 'a.svg' => 'bin', 'a.HTML' => 'bin', 'a.jpg.php' => 'bin'] as $n => $e) {
+  check(safe_ext($n) === $e, "safe_ext($n) = $e");
+}
 
 // Noms dans les dossiers
 check(sanitize_filename_for_folder('Rapport final.pdf') === 'Rapport_final.pdf', 'nom simple');

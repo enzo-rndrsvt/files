@@ -14,7 +14,9 @@ $file = realpath($storage . $path);
 if ($file && is_file($file) && str_starts_with($file, $storage . DIRECTORY_SEPARATOR) && !str_starts_with($file, $storage . DIRECTORY_SEPARATOR . '.parts')) {
   if (!preg_match('/\.pdf$/i', $file)) header('Content-Security-Policy: sandbox');
   header('X-Content-Type-Options: nosniff');
-  header('Content-Type: ' . (mime_content_type($file) ?: 'application/octet-stream'));
+  // Comme nginx : .bin et fichiers sans extension partent en téléchargement, quel que soit leur contenu.
+  $bin = in_array(strtolower(pathinfo($file, PATHINFO_EXTENSION)), ['', 'bin'], true);
+  header('Content-Type: ' . ($bin ? 'application/octet-stream' : (mime_content_type($file) ?: 'application/octet-stream')));
   readfile($file);
   return true;
 }

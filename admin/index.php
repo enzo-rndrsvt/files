@@ -164,14 +164,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chunk
   $name  = mb_substr((string)($_POST['name'] ?? ''), 0, 255);
   $size  = (int)($_POST['size'] ?? -1);
   $slug  = slug_safe((string)($_POST['slug'] ?? '')); // vide = racine
-  $ext   = strtolower(pathinfo($name, PATHINFO_EXTENSION));
   $count = max(1, intdiv($size + $chunkSize - 1, $chunkSize));
   if ($name === '' || $size < 0) $fail('Envoi invalide.');
-  if ($slug === '') {
-    // Vérifié dès le début pour ne pas envoyer 10 Go pour rien ; le type réel est contrôlé sur le fichier complet.
-    if (!in_array($ext, MEDIA_EXT, true)) $fail("$name : type non autorisé à la racine (images, vidéos, sons).");
-    $dir = $storageDir;
-  } else {
+  $dir = $storageDir;
+  if ($slug !== '') {
     $pdo  = db() ?? $fail('Base de données inaccessible.');
     $stmt = $pdo->prepare("SELECT id FROM folders WHERE slug = ? LIMIT 1");
     $stmt->execute([$slug]);
@@ -214,16 +210,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chunk
   fwrite($lh, "$index\n");
   if (count(array_unique(explode("\n", trim(stream_get_contents($lh, -1, 0))))) < $count) { echo json_encode(['ok' => true]); exit; }
 
-  // Tous les morceaux sont là : contrôle du type réel, puis déplacement à sa place définitive.
-  $mime = (new finfo(FILEINFO_MIME_TYPE))->file("$id.part") ?: 'application/octet-stream';
-  if ($slug === '' && !media_upload_ok($ext, $mime)) {
-    touch("$id.done");
-    ftruncate($lh, 0);
-    @unlink("$id.part");
-    $fail("$name : type non autorisé ($mime).");
-  }
+  // Tous les morceaux sont là : déplacement à sa place définitive.
   if ($slug === '') {
-    do { $final = random_id(16) . ".$ext"; } while (file_exists("$dir/$final"));
+    $ext = safe_ext($name);
+    do { $final = random_id(16) . ($ext !== '' ? ".$ext" : ''); } while (file_exists("$dir/$final"));
   } else {
     if (!is_dir($dir)) @mkdir($dir, 0750, true);
     $final = sanitize_filename_for_folder($name);
@@ -240,6 +230,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chunk
   if ($slug === '') {
     flash_add('upload:', $baseUrl . '/' . rawurlencode($final));
   } else {
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file("$dir/$final") ?: 'application/octet-stream';
     $pdo->prepare("INSERT INTO folder_files (folder_id, stored_name, orig_name, size, mime) VALUES (?,?,?,?,?)")
         ->execute([$folderId, $final, $name, $size, $mime]);
     flash_add("folder_upload:$slug:", $final);

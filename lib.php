@@ -57,29 +57,17 @@ function auto_slug(string $name): string {
   return $base === '' ? $rand : "$base-$rand";
 }
 
-// Extensions servies telles quelles à la racine : uniquement des médias (liste blanche, pas de SVG).
-const MEDIA_EXT = [
-  'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp', 'tif', 'tiff', 'heic',
-  'mp4', 'webm', 'ogg', 'mov', 'm4v', 'mkv',
-  'mp3', 'wav', 'flac', 'aac', 'm4a', 'opus', 'weba', 'oga',
-];
-
-function media_upload_ok(string $ext, string $mime): bool {
-  return in_array($ext, MEDIA_EXT, true)
-    && $mime !== 'image/svg+xml'
-    && (bool)preg_match('#^(image|video|audio)/#', $mime);
+// Extension d'un fichier envoyé : tout ce qu'un serveur ou un navigateur pourrait exécuter devient .bin.
+function safe_ext(string $name): string {
+  $ext = preg_replace('/[^a-z0-9]/', '', strtolower(pathinfo($name, PATHINFO_EXTENSION)));
+  return preg_match('/^(php\d?|pht(ml)?|phar|phps|s?html?|xht(ml)?|svgz?|xml|xsl|js|mjs|ts|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|htaccess)$/', $ext) ? 'bin' : $ext;
 }
 
 function sanitize_filename_for_folder(string $name): string {
-  $ext  = strtolower(pathinfo($name, PATHINFO_EXTENSION));
   $base = pathinfo($name, PATHINFO_FILENAME);
   $base = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $base);
   $base = preg_replace('/_+/', '_', $base);
   $base = mb_substr(trim($base, '_'), 0, 80) ?: 'file';
-  $ext  = preg_replace('/[^a-z0-9]/', '', $ext);
-  // Tout ce qu'un serveur ou un navigateur pourrait exécuter devient .bin.
-  if (preg_match('/^(php\d?|pht(ml)?|phar|phps|s?html?|xht(ml)?|svgz?|xml|xsl|js|mjs|ts|cgi|pl|py|rb|sh|bash|exe|bat|cmd|com|htaccess)$/', $ext)) {
-    $ext = 'bin';
-  }
+  $ext  = safe_ext($name);
   return $base . ($ext !== '' ? ".$ext" : '');
 }
