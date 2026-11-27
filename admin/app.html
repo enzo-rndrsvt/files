@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>File Panel</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/admin/app.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <div class="dot"></div>
+        <div>
+          <h1>File Panel</h1>
+          <div class="sub">Uploads privés • Liens publics directs • Delete intégré</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="pill">{{CURRENT_USER}}</span>
+        <button class="btn" type="button" id="toggle-users" title="Gestion des comptes">Comptes</button>
+        <form method="post" style="margin:0">
+          <input type="hidden" name="csrf" value="{{CSRF}}">
+          <input type="hidden" name="action" value="logout">
+          <button class="btn" type="submit">→ Déconnexion</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Alertes flash (hors onglets pour être toujours visibles) -->
+    <div id="alerts-wrap">{{ALERTS}}</div>
+
+    <!-- Onglets -->
+    <div class="tabs">
+      <button class="tab" id="tab-btn-files"   data-tab="files">Fichiers</button>
+      <button class="tab" id="tab-btn-folders" data-tab="folders">Dossiers</button>
+    </div>
+
+    <!-- ── Tab : Fichiers ──────────────────────────────────────────── -->
+    <div class="tab-panel" id="tab-files">
+      <div class="panel">
+        <form data-upload>
+          <div class="row">
+            <div class="grow"><input type="file" name="files[]" multiple required></div>
+            <div style="flex:0"><button class="btn primary" type="submit">Upload</button></div>
+          </div>
+          <progress class="upload-progress" max="1" value="0" hidden></progress>
+          <div class="sub upload-status" hidden></div>
+        </form>
+      </div>
+
+      <!-- Gestion des comptes -->
+      <div id="users-panel" class="panel" style="margin-top:12px;display:none">
+        <div style="font-size:13px;font-weight:600;margin-bottom:14px">Gestion des comptes</div>
+        <div id="users-table" style="display:flex;flex-direction:column;gap:6px;margin-bottom:16px"></div>
+        <form method="post" id="add-user-form">
+          <input type="hidden" name="csrf" value="{{CSRF}}">
+          <input type="hidden" name="action" value="add_user">
+          <div class="row">
+            <div class="grow"><input class="field-input" type="text" name="new_username" placeholder="Identifiant" required></div>
+            <div class="grow"><input class="field-input" type="password" name="new_password" placeholder="Mot de passe (≥ 8 car.)" required minlength="8"></div>
+            <div style="flex:0"><button class="btn primary" type="submit">+ Ajouter</button></div>
+          </div>
+        </form>
+      </div>
+
+      <div class="count-bar"><span id="count"></span> fichier(s)</div>
+      <div class="grid" id="grid"></div>
+    </div>
+
+    <!-- ── Tab : Dossiers ─────────────────────────────────────────── -->
+    <div class="tab-panel" id="tab-folders" style="display:none">
+
+      <!-- Vue liste -->
+      <div id="folder-list-view">
+        <div class="panel">
+          <form method="post">
+            <input type="hidden" name="csrf" value="{{CSRF}}">
+            <input type="hidden" name="action" value="create_folder">
+            <div class="row">
+              <div class="grow">
+                <input class="field-input" type="text" name="folder_name" placeholder="Nom du dossier" required>
+              </div>
+              <div class="grow">
+                <input class="field-input" type="text" name="folder_slug" placeholder="Slug URL (auto si vide)" pattern="[a-z0-9\-_]*">
+              </div>
+              <div style="flex:0"><button class="btn primary" type="submit">+ Créer</button></div>
+            </div>
+          </form>
+        </div>
+        <div class="count-bar"><span id="folder-count"></span> dossier(s)</div>
+        <div class="folder-grid" id="folder-grid"></div>
+      </div>
+
+      <!-- Vue détail dossier -->
+      <div id="folder-detail-view" style="display:none">
+        <div class="panel" id="folder-detail-header"></div>
+        <div class="panel" style="margin-top:12px">
+          <form data-upload>
+            <input type="hidden" name="slug" id="folder-upload-slug">
+            <div class="row">
+              <div class="grow"><input type="file" name="files[]" multiple required></div>
+              <div style="flex:0"><button class="btn primary" type="submit">Upload</button></div>
+            </div>
+            <progress class="upload-progress" max="1" value="0" hidden></progress>
+            <div class="sub upload-status" hidden></div>
+          </form>
+        </div>
+        <div class="count-bar"><span id="folder-file-count"></span> fichier(s)</div>
+        <div class="grid" id="folder-file-grid"></div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <script src="https://unpkg.com/wavesurfer.js@7.12.12/dist/wavesurfer.min.js"></script>
+  <script>
+    const BASE_URL      = {{BASE_URL_JSON}};
+    const CSRF          = {{CSRF_JSON}};
+    const FILES         = {{FILES_JSON}};
+    const DB_ENABLED    = {{DB_ENABLED_JSON}};
+    const CURRENT_USER  = {{CURRENT_USER_JSON}};
+    const USERS         = {{USERS_JSON}};
+    const FOLDERS       = {{FOLDERS_JSON}};
+    const ACTIVE_TAB    = {{ACTIVE_TAB_JSON}};
+    const ACTIVE_FOLDER = {{ACTIVE_FOLDER_JSON}};
+    const CHUNK         = {{CHUNK_JSON}};
+
+    document.getElementById('count').innerText = String(FILES.length);
+
+    function esc(s){
+      return String(s)
+        .replaceAll('&','&amp;')
+        .replaceAll('<','&lt;')
+        .replaceAll('>','&gt;')
+        .replaceAll('"','&quot;')
+        .replaceAll("'","&#039;");
+    }
+
+    const extOf   = name => name.split('.').pop().toLowerCase();
+    const isVideo = name => ['mp4','webm','ogg','mov','m4v'].includes(extOf(name));
+    const isAudio = name => ['mp3','wav','flac','aac','m4a','opus','weba','oga'].includes(extOf(name));
+    const isImage = name => /\.(jpe?g|png|gif|webp|avif|bmp|tiff?)$/i.test(name);
+
+    function fmtTime(s){
+      const m = Math.floor(s / 60);
+      return m + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    }
+
+    function fmtBytes(bytes){
+      const units = ['B','KB','MB','GB','TB'];
+      let v = Number(bytes) || 0;
+      let i = 0;
+      while(v >= 1024 && i < units.length-1){ v/=1024; i++; }
+      return (i===0 ? String(bytes) : v.toFixed(2)) + ' ' + units[i];
+    }
+
+    async function copyText(text){
+      try{
+        await navigator.clipboard.writeText(text);
+      }catch(e){
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      toast("Copié ✅");
+    }
+
+    let toastEl;
+    function toast(msg){
+      if(!toastEl){
+        toastEl = document.createElement('div');
+        toastEl.style.position='fixed';
+        toastEl.style.bottom='18px';
+        toastEl.style.left='50%';
+        toastEl.style.transform='translateX(-50%)';
+        toastEl.style.padding='10px 12px';
+        toastEl.style.borderRadius='999px';
+        toastEl.style.border='1px solid rgba(255,255,255,.15)';
+        toastEl.style.background='rgba(18,26,39,.85)';
+        toastEl.style.color='#e8eef7';
+        toastEl.style.boxShadow='0 10px 30px rgba(0,0,0,.35)';
+        toastEl.style.fontFamily='system-ui, Arial';
+        toastEl.style.fontSize='13px';
+        toastEl.style.backdropFilter='blur(8px)';
+        toastEl.style.zIndex='9999';
+        toastEl.style.opacity='0';
+        toastEl.style.transition='opacity .12s ease';
+        document.body.appendChild(toastEl);
+      }
+      toastEl.textContent = msg;
+      toastEl.style.opacity='1';
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(()=>{ toastEl.style.opacity='0'; }, 1200);
+    }
+
+    // ── Aperçu : vidéo / audio / image / extension ────────────────────
+    let _wsIdx = 0;
+    function media(url, name){
+      const u = esc(url);
+      if (isVideo(name)) return `<video class="thumb" src="${u}" controls preload="metadata" muted></video>`;
+      if (isAudio(name)) {
+        const wsId = 'ws-' + (_wsIdx++);
+        return `<div class="thumb audio-thumb" data-ws-id="${wsId}" data-ws-url="${u}">
+  <div class="ws-wave" id="${wsId}"></div>
+  <div class="ws-controls">
+    <div class="ws-footer-left"><span class="ws-icon">🎵</span></div>
+    <button class="ws-play" type="button" aria-label="Play/Pause">▶</button>
+    <div class="ws-footer-right"><span class="ws-time">0:00 / 0:00</span></div>
+  </div>
+</div>`;
+      }
+      if (isImage(name)) return `<img class="thumb" src="${u}" loading="lazy" decoding="async" alt="">`;
+      const ext = name.includes('.') ? extOf(name).toUpperCase() : 'FILE';
+      return `<div class="thumb file-thumb"><span class="file-ext">${esc(ext)}</span></div>`;
+    }
+
+    // WaveSurfer télécharge tout le fichier audio : on ne le crée que quand la carte devient visible.
+    const waveObserver = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        waveObserver.unobserve(entry.target);
+        initWave(entry.target);
+      });
+    }, { rootMargin: '200px' });
+
+    function initWave(container){
+      const ws = WaveSurfer.create({
+        container:     '#' + container.getAttribute('data-ws-id'),
+        url:           container.getAttribute('data-ws-url'),
+        waveColor:     '#2e2e2e',
+        progressColor: '#ededed',
+        height:        40,
+        barWidth:      2,
+        barGap:        1,
+        barRadius:     2,
+        cursorColor:   'transparent',
+        interact:      true,
+      });
+      const playBtn  = container.querySelector('.ws-play');
+      const timeSpan = container.querySelector('.ws-time');
+      playBtn.addEventListener('click', () => ws.playPause());
+      ws.on('play',       ()  => { playBtn.textContent = '⏸'; });
+      ws.on('pause',      ()  => { playBtn.textContent = '▶'; });
+      ws.on('finish',     ()  => { playBtn.textContent = '▶'; });
+      ws.on('decode',     dur => { timeSpan.textContent = '0:00 / ' + fmtTime(dur); });
+      ws.on('timeupdate', t   => { timeSpan.textContent = fmtTime(t) + ' / ' + fmtTime(ws.getDuration()); });
+    }
+
+    function observeWaves(root){
+      root.querySelectorAll('[data-ws-id]').forEach(el => waveObserver.observe(el));
+    }
+
+    // ── Fichiers (racine) ─────────────────────────────────────────────
+    function card(file){
+      const url   = BASE_URL + "/" + encodeURIComponent(file.name);
+      const title = esc(file.name);
+      const when  = esc(file.mtime_str);
+      const size  = esc(fmtBytes(file.size));
+      const label = esc(file.label ?? '');
+
+      const labelField = DB_ENABLED
+        ? `<input class="label-input" type="text" value="${label}" placeholder="Ajouter un nom…" data-name="${title}">`
+        : '';
+
+      return `
+        <div class="card">
+          ${media(url, file.name)}
+          <div class="meta">
+            <div class="name" title="${title}">${title}</div>
+            <div class="small">${when} • ${size}</div>
+
+            ${labelField}
+
+            <div class="linkline">
+              <a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>
+              <button class="btn" type="button" style="padding:6px 10px" data-copy="${esc(url)}">Copier</button>
+            </div>
+
+            <div class="actions">
+              <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Ouvrir</a>
+
+              <form method="post" style="margin:0; flex:1" data-confirm="${esc('Générer un nouveau lien pour ' + file.name + ' ? L\'ancien ne marchera plus.')}">
+                <input type="hidden" name="csrf" value="${esc(CSRF)}">
+                <input type="hidden" name="action" value="revoke">
+                <input type="hidden" name="name" value="${title}">
+                <button class="btn" type="submit" style="width:100%" title="Générer un nouveau lien">Nouveau lien</button>
+              </form>
+
+              <form method="post" style="margin:0; flex:1" data-confirm="${esc('Supprimer ' + file.name + ' ?')}">
+                <input type="hidden" name="csrf" value="${esc(CSRF)}">
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="name" value="${title}">
+                <button class="btn danger" type="submit" style="width:100%">Delete</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const grid = document.getElementById('grid');
+    grid.innerHTML = FILES.map(card).join('');
+    observeWaves(grid);
+
+    // ── Actions communes (délégation : pas de JS dans les attributs HTML) ──
+    document.addEventListener('click', e => {
+      const copy = e.target.closest('button[data-copy]');
+      if (copy) return copyText(copy.getAttribute('data-copy'));
+      const open = e.target.closest('[data-open-folder]');
+      if (open) return openFolderDetail(open.getAttribute('data-open-folder'));
+      if (e.target.closest('[data-back]')) renderFolderList();
+    });
+
+    document.addEventListener('submit', e => {
+      const msg = e.target.getAttribute('data-confirm');
+      if (msg && !confirm(msg)) e.preventDefault();
+    });
+
+    // ── Upload : glisser-déposer, plusieurs fichiers, gros fichiers en morceaux ──
+    // Chaque fichier part en morceaux de CHUNK octets, PARALLEL à la fois (le serveur range un morceau
+    // pendant que les autres arrivent). Une coupure est retentée toute seule ; si l'envoi finit par
+    // s'arrêter, renvoyer le même fichier reprend où il en était.
+    const PARALLEL = 3;
+    let uploading  = false;
+    window.addEventListener('beforeunload', e => { if (uploading) e.preventDefault(); });
+
+    function postChunk(fields, blob, onProgress){
+      return new Promise((resolve, reject) => {
+        const fd = new FormData();
+        for (const k in fields) fd.append(k, fields[k]);
+        if (blob) fd.append('chunk', blob);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', location.pathname);
+        xhr.responseType = 'json';
+        if (onProgress) xhr.upload.onprogress = e => onProgress(Math.min(e.loaded, blob.size));
+        // Réponse non JSON (session expirée → page de connexion…) : on abandonne, sauf erreur serveur passagère.
+        xhr.onload  = () => xhr.response ? resolve(xhr.response) : reject(xhr.status >= 500 ? 'retry' : 'fatal');
+        xhr.onerror = () => reject('retry');
+        xhr.send(fd);
+      });
+    }
+
+    async function withRetry(fn){
+      for (let i = 0; ; i++) {
+        try { return await fn(); }
+        catch (err) {
+          if (err !== 'retry' || i === 10) throw err;
+          await new Promise(r => setTimeout(r, Math.min(30000, 1000 * 2 ** i))); // 1 s, 2 s, 4 s… 30 s : ≈ 3 min au total
+        }
+      }
+    }
+
+    // progress(n, déjàReçu) : n octets en plus (en moins quand un morceau raté repart de zéro).
+    async function uploadFile(file, slug, progress){
+      const base = { csrf: CSRF, action: 'chunk', slug, name: file.name, size: file.size, key: file.lastModified };
+      const res  = await withRetry(() => postChunk(base));
+      if (!res.ok) return; // refus du serveur : le message s'affichera au rechargement
+      const count = Math.max(1, Math.ceil(file.size / CHUNK));
+      // Au moins le dernier morceau : c'est la réception du dernier manquant qui déclenche l'assemblage.
+      const queue = res.missing.length ? res.missing : [count - 1];
+      progress(file.size - queue.reduce((s, i) => s + Math.min(CHUNK, file.size - i * CHUNK), 0), true);
+      let stop = false;
+      const worker = async () => {
+        while (queue.length && !stop) {
+          const i = queue.shift(), blob = file.slice(i * CHUNK, (i + 1) * CHUNK);
+          let sent = 0;
+          try {
+            const r = await withRetry(() => {
+              progress(-sent); sent = 0;
+              return postChunk({ ...base, index: i }, blob, n => { progress(n - sent); sent = n; });
+            });
+            if (!r.ok) stop = true;
+          } catch (err) { stop = true; throw err; }
+        }
+      };
+      await Promise.all(Array.from({ length: PARALLEL }, worker));
+    }
+
+    document.querySelectorAll('form[data-upload]').forEach(form => {
+      const input  = form.querySelector('input[type=file]');
+      const bar    = form.querySelector('.upload-progress');
+      const status = form.querySelector('.upload-status');
+      const button = form.querySelector('button[type=submit]');
+      const panel  = form.closest('.panel');
+      panel.addEventListener('dragover', e => { e.preventDefault(); panel.classList.add('drag'); });
+      panel.addEventListener('dragleave', e => { if (!panel.contains(e.relatedTarget)) panel.classList.remove('drag'); });
+      panel.addEventListener('drop', e => {
+        e.preventDefault();
+        panel.classList.remove('drag');
+        input.files = e.dataTransfer.files;
+        form.requestSubmit();
+      });
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (uploading) return;
+        const files = [...input.files];
+        const slug  = form.elements.slug ? form.elements.slug.value : '';
+        const total = files.reduce((s, f) => s + f.size, 0) || 1;
+        const start = Date.now();
+        let done = 0, sentNow = 0; // sentNow : sans ce qui était déjà sur le serveur, pour une vitesse juste
+        const render = () => {
+          bar.value = done / total;
+          const secs = (Date.now() - start) / 1000, speed = sentNow / secs;
+          status.textContent = fmtBytes(done) + ' / ' + fmtBytes(total)
+            + (secs > 2 && speed > 0 ? ' · ' + fmtBytes(Math.round(speed)) + '/s · reste ' + fmtTime((total - done) / speed) : '');
+        };
+        uploading = true; button.disabled = true; bar.hidden = status.hidden = false; render();
+        try {
+          for (const f of files) await uploadFile(f, slug, (n, already) => { done += n; if (!already) sentNow += n; render(); });
+        } catch {
+          uploading = false; button.disabled = false;
+          status.textContent = "Envoi interrompu (connexion coupée ou session expirée). Renvoie les mêmes fichiers : ça reprendra où ça s'est arrêté.";
+          return;
+        }
+        uploading = false;
+        location.href = slug ? '?tab=folders&folder=' + encodeURIComponent(slug) : location.pathname;
+      });
+    });
+
+    // ── Save label on blur or Enter ───────────────────────────────────
+    async function saveLabel(input){
+      if (input.value === input.defaultValue) return; // rien n'a changé : pas de requête
+      const name  = input.getAttribute('data-name');
+      const label = input.value;
+      input.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append('csrf',   CSRF);
+        fd.append('action', 'label');
+        fd.append('name',   name);
+        fd.append('label',  label);
+        const r = await fetch(location.pathname, { method: 'POST', body: fd });
+        const j = await r.json();
+        if(j.ok){ input.defaultValue = label; toast('Nom sauvegardé'); }
+        else toast('Erreur : ' + (j.error || '?'));
+      } catch { toast('Erreur réseau'); }
+      input.disabled = false;
+    }
+
+    grid.addEventListener('blur', (e) => {
+      if(e.target.matches('input.label-input')) saveLabel(e.target);
+    }, true);
+
+    grid.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter' && e.target.matches('input.label-input')){
+        e.preventDefault();
+        e.target.blur();
+      }
+    });
+
+    // ── Gestion des comptes ─────────────────────────────────────────────────
+    const usersPanel  = document.getElementById('users-panel');
+    const toggleBtn   = document.getElementById('toggle-users');
+    const usersTable  = document.getElementById('users-table');
+
+    function renderUsers(){
+      usersTable.innerHTML = USERS.map(u => {
+        const uname = esc(u.username);
+        const isSelf = u.username === CURRENT_USER;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);font-size:13px">
+  <div>
+    <span style="font-weight:500">${uname}</span>
+    ${isSelf ? '<span style="font-size:11px;color:var(--muted);margin-left:6px">(vous)</span>' : ''}
+    <div style="font-size:11px;color:var(--muted);font-family:var(--mono)">${esc(u.created_fmt)}</div>
+  </div>
+  ${isSelf ? '' : `<form method="post" style="margin:0" data-confirm="${esc('Supprimer le compte ' + u.username + ' ?')}">
+    <input type="hidden" name="csrf" value="${esc(CSRF)}">
+    <input type="hidden" name="action" value="delete_user">
+    <input type="hidden" name="del_username" value="${uname}">
+    <button class="btn danger" type="submit" style="padding:5px 10px;font-size:12px">Supprimer</button>
+  </form>`}
+</div>`;
+      }).join('');
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      const shown = usersPanel.style.display !== 'none';
+      usersPanel.style.display = shown ? 'none' : 'block';
+      if(!shown) renderUsers();
+    });
+
+    // ── Onglets ────────────────────────────────────────────────
+    function switchTab(name) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      const panel = document.getElementById('tab-' + name);
+      const btn   = document.getElementById('tab-btn-' + name);
+      if (panel) panel.style.display = 'block';
+      if (btn)   btn.classList.add('active');
+    }
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchTab(btn.getAttribute('data-tab'));
+        if (btn.getAttribute('data-tab') === 'folders') renderFolderList();
+      });
+    });
+
+    // ── Dossiers : vue liste ──────────────────────────────────────────
+    const folderGrid       = document.getElementById('folder-grid');
+    const folderListView   = document.getElementById('folder-list-view');
+    const folderDetailView = document.getElementById('folder-detail-view');
+
+    function renderFolderList() {
+      folderListView.style.display   = 'block';
+      folderDetailView.style.display = 'none';
+      document.getElementById('folder-count').innerText = String(FOLDERS.length);
+      if (FOLDERS.length === 0) {
+        folderGrid.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:20px 0">Aucun dossier. Créez-en un ci-dessus.</div>';
+        return;
+      }
+      folderGrid.innerHTML = FOLDERS.map(f => {
+        const shareUrl = BASE_URL + '/' + encodeURIComponent(f.slug);
+        return `
+<div class="folder-card">
+  <div class="folder-icon">📁</div>
+  <div class="folder-body">
+    <div class="folder-name">${esc(f.name)}</div>
+    <div class="small">${esc(f.slug)} &bull; ${esc(String(f.file_count))} fichier(s) &bull; ${esc(f.date_fmt)}</div>
+    <div class="linkline" style="margin-top:6px">
+      <a href="${esc(shareUrl)}" target="_blank" rel="noopener">${esc(shareUrl)}</a>
+      <button class="btn" type="button" style="padding:5px 10px" data-copy="${esc(shareUrl)}">Copier</button>
+    </div>
+    <div class="actions">
+      <button class="btn" type="button" data-open-folder="${esc(f.slug)}">Gérer</button>
+      <form method="post" style="margin:0;flex:1" data-confirm="${esc('Supprimer le dossier ' + f.name + ' et tous ses fichiers ?')}">
+        <input type="hidden" name="csrf" value="${esc(CSRF)}">
+        <input type="hidden" name="action" value="delete_folder">
+        <input type="hidden" name="slug" value="${esc(f.slug)}">
+        <button class="btn danger" type="submit" style="width:100%">Supprimer</button>
+      </form>
+    </div>
+  </div>
+</div>`;
+      }).join('');
+    }
+
+    // ── Dossiers : vue détail ──────────────────────────────────────────
+    async function openFolderDetail(slug) {
+      folderListView.style.display   = 'none';
+      folderDetailView.style.display = 'block';
+      document.getElementById('folder-upload-slug').value = slug;
+      document.getElementById('folder-detail-header').innerHTML = '<div style="color:var(--muted);font-size:13px">Chargement…</div>';
+      document.getElementById('folder-file-grid').innerHTML = '';
+      try {
+        const r    = await fetch(location.pathname + '?action=folder_files&slug=' + encodeURIComponent(slug));
+        const data = await r.json();
+        if (!data.ok) { toast('Erreur chargement'); return; }
+        const shareUrl = BASE_URL + '/' + encodeURIComponent(data.folder.slug);
+        document.getElementById('folder-detail-header').innerHTML = `
+<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+  <div style="display:flex;align-items:center;gap:10px">
+    <button class="btn" type="button" data-back>← Retour</button>
+    <span style="font-size:15px;font-weight:600">${esc(data.folder.name)}</span>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <code style="font-family:var(--mono);font-size:12px;color:var(--muted)">${esc(shareUrl)}</code>
+    <button class="btn" type="button" data-copy="${esc(shareUrl)}" style="padding:5px 10px">Copier le lien</button>
+    <a class="btn" href="${esc(shareUrl)}" target="_blank" rel="noopener">Voir la page</a>
+  </div>
+</div>`;
+        const fileGrid = document.getElementById('folder-file-grid');
+        document.getElementById('folder-file-count').innerText = String(data.files.length);
+        fileGrid.innerHTML = data.files.map(f => folderFileCard(f, slug)).join('');
+        observeWaves(fileGrid);
+      } catch { toast('Erreur réseau'); }
+    }
+
+    function folderFileCard(file, slug) {
+      const url   = BASE_URL + '/' + encodeURIComponent(slug) + '/' + encodeURIComponent(file.stored_name);
+      const title = esc(file.orig_name || file.stored_name);
+      const size  = esc(fmtBytes(file.size));
+      const when  = esc(file.uploaded_fmt);
+      return `
+<div class="card">
+  ${media(url, file.stored_name)}
+  <div class="meta">
+    <div class="name" title="${title}">${title}</div>
+    <div class="small">${when} &bull; ${size}</div>
+    <div class="linkline">
+      <a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>
+      <button class="btn" type="button" style="padding:6px 10px" data-copy="${esc(url)}">Copier</button>
+    </div>
+    <div class="actions">
+      <a class="btn" href="${esc(url)}" target="_blank" rel="noopener" download>Télécharger</a>
+      <form method="post" style="margin:0;flex:1" data-confirm="${esc('Supprimer ' + (file.orig_name || file.stored_name) + ' ?')}">
+        <input type="hidden" name="csrf" value="${esc(CSRF)}">
+        <input type="hidden" name="action" value="folder_delete_file">
+        <input type="hidden" name="slug" value="${esc(slug)}">
+        <input type="hidden" name="file_id" value="${esc(String(file.id))}">
+        <button class="btn danger" type="submit" style="width:100%">Delete</button>
+      </form>
+    </div>
+  </div>
+</div>`;
+    }
+
+    // ── Init : restaure l'onglet actif ────────────────────────────────────
+    (function init() {
+      if (ACTIVE_TAB === 'folders') {
+        switchTab('folders');
+        renderFolderList();
+        if (ACTIVE_FOLDER) openFolderDetail(ACTIVE_FOLDER);
+      } else {
+        switchTab('files');
+      }
+    })();
+  </script>
+</body>
+</html>

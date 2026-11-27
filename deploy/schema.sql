@@ -1,0 +1,33 @@
+-- À exécuter une fois sur la base (MySQL / MariaDB). Puis créer un compte : php deploy/adduser.php <identifiant>
+CREATE TABLE IF NOT EXISTS users (
+  id         INT AUTO_INCREMENT PRIMARY KEY,
+  username   VARCHAR(100) NOT NULL UNIQUE,
+  pass_hash  VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS file_labels (
+  filename   VARCHAR(255) NOT NULL PRIMARY KEY,
+  label      VARCHAR(255) NOT NULL DEFAULT '',
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS folders (
+  id         INT AUTO_INCREMENT PRIMARY KEY,
+  slug       VARCHAR(100) NOT NULL UNIQUE,
+  name       VARCHAR(255) NOT NULL,
+  created_by VARCHAR(100) NOT NULL DEFAULT '',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS folder_files (
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  folder_id   INT NOT NULL,
+  stored_name VARCHAR(255) NOT NULL,
+  orig_name   VARCHAR(255) NOT NULL DEFAULT '',
+  size        BIGINT NOT NULL DEFAULT 0,
+  mime        VARCHAR(100) NOT NULL DEFAULT '',
+  uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_folder (folder_id),
+  FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

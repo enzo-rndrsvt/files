@@ -1,2 +1,5 @@
-public/scripts/bdd.php
-public/uploads/*
+/config.php
+/dev/media/
+/old/
+/dev/identifiants-test.txt
+/.claude/
